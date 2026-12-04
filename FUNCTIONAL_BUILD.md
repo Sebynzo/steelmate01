@@ -1,0 +1,34 @@
+# Functional build (staging)
+
+The approved static 20-screen review remains unchanged in dist/index.html and on main.
+This branch adds a separate server-backed application in app/. It reuses the approved CSS and screen numbering, replacing sample data and simulated controls with real persistent operations. The functional site intentionally starts with an empty catalogue; no unverified Steelmate products, addresses, or reviews are imported.
+
+## Run locally
+
+Requires Python 3.10+ and optionally Node.js for the view tests. No runtime third-party packages.
+
+    python -m app.server --create-admin admin@example.com
+    python -m app.server
+
+Open http://127.0.0.1:8000. Sign in as the administrator to access CMS.
+Use a strong password at the prompt. SQLite data is stored in data/steelmate.sqlite3 by default; back it up and keep it outside the web directory.
+Use --db to select a persistent path. Use --secure-cookie behind a correctly configured HTTPS reverse proxy.
+
+## Verify
+
+    python -m unittest discover -s tests -v
+    node --check app/web/api.js
+    node --check app/web/views.js
+    node --check app/web/main.js
+    node tests/views.test.cjs
+
+The API suite exercises authentication, admin role isolation, category creation, product creation/publishing, upload validation, homepage draft/publication, configuration, price/stock validation, customer orders, cancellation, logout, restart persistence, and static asset delivery. The view suite renders all 20 views with representative records. These are not a substitute for actual browser tests.
+
+## Deployment and remaining limitations
+
+- The existing Sites manifest is static-only. It cannot run the Python process or persistent database. A persistent server/volume, HTTPS, backups, production logging and monitoring, mail service, and actual catalogue/legal/support content are not configured here.
+- Payment integration is excluded. Unpaid orders never become paid, reserve stock, or trigger fulfilment.
+- Email verification and password-reset mail flows require a mail provider; they are not implemented. No real shipment tracking is possible before fulfilment.
+- The product editor supports one product image and one PDF manual; multiple-image galleries and variant-specific stock are not implemented. Navigation uses up/down controls rather than drag-and-drop. Support pages require administrator-supplied content.
+- The review shell and CSS are preserved, but functional view HTML has been reworked; pixel-level parity must be checked in a browser.
+- This is a staging implementation, not a production-ready acceptance claim. Do not expose the development HTTP server directly to the internet.
