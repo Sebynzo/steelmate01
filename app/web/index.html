@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="Interactive review screens for an automotive ecommerce storefront and visual CMS." />
+  <title>Steelmate — Storefront and CMS</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="review-shell">
+    <header class="review-top">
+      <div class="review-kicker">STEELMATE</div>
+      <h1>Automotive Commerce Storefront + CMS</h1>
+      <div class="spacer"></div>
+      <div class="placeholder-chip"><i></i> Functional staging · Payment excluded</div>
+      <div class="device-tools" aria-label="Preview width">
+        <button data-device="desktop" class="active">Desktop</button>
+        <button data-device="tablet">Tablet</button>
+        <button data-device="mobile">Mobile</button>
+      </div>
+    </header>
+    <nav class="review-nav" id="screenNav" aria-label="Review screens"></nav>
+    <main class="review-main">
+      <div class="stage-wrap">
+        <div class="stage-meta"><div><h2 id="screenTitle">Storefront — Home</h2><p id="screenDesc">Primary customer entry and product discovery.</p></div><div class="spacer"></div><span class="stage-count" id="screenCount">01 / 20</span></div>
+        <div class="device-stage desktop" id="deviceStage"><div id="screen"></div></div>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast"><b>Steelmate</b> completed</div>
+  <script defer src="/api.js"></script>
+<script defer src="/views.js"></script>
+<script defer src="/main.js"></script>
+</body>
+</html>
