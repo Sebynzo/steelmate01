@@ -83,3 +83,19 @@
 .functional-status{font-size:12px;padding:12px}.functional-actions{display:flex;gap:8px;flex-wrap:wrap}
 .functional-link{cursor:pointer}.product-card button[disabled],button[disabled]{opacity:.5;cursor:not-allowed}
 .functional-media{object-fit:contain;max-height:130px;max-width:100%}
+
+/* Public storefront hides review navigation; ?review=1 retains the approved review device tools. */
+.functional-brand{font:inherit;font-weight:900;background:none;border:0;color:inherit;padding:0;text-align:left}
+.live-shop .review-shell{display:block;min-height:100vh}
+.live-shop .review-top,.live-shop .review-nav,.live-shop .stage-meta{display:none}
+.live-shop .review-main{display:block;padding:0;overflow:visible}
+.live-shop .stage-wrap,.live-shop .device-stage,.live-shop .device-stage.tablet,.live-shop .device-stage.mobile{display:block;width:100%;max-width:none;height:auto;min-height:100vh;border:0;border-radius:0;box-shadow:none;overflow:visible}
+.live-shop .device-stage.mobile:before{display:none}
+.live-shop #screen{height:auto;overflow:visible;min-height:100vh}
+.live-shop .device-stage.tablet .product-card:nth-child(n+5){display:block}
+.live-shop .device-stage.mobile .header-main{height:auto;grid-template-columns:1fr auto;gap:10px;padding:12px 16px}
+.live-shop .device-stage.mobile .search{display:block;grid-column:1/-1;grid-row:2;width:100%}
+.live-shop .device-stage.mobile .header-actions{grid-column:2;grid-row:1}
+.live-shop .device-stage.mobile .icon-btn:first-child{display:inline-flex}
+.live-shop .device-stage.mobile .product-grid{display:grid;grid-template-columns:1fr 1fr;overflow:visible}
+.live-shop .device-stage.mobile .product-card{min-width:0}

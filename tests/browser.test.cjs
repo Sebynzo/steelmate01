@@ -32,6 +32,9 @@ async function main(){
     page.on("pageerror",e=>errors.push(e.message));
     await page.goto(base);
     await page.locator(".hero h1").waitFor();
+    assert.equal(await page.locator("#screenNav").isVisible(),false);
+    await page.goto(base+"?review=1");
+    await page.locator(".hero h1").waitFor();
     const nav=id=>page.locator('#screenNav [data-route="'+id+'"]');
     const form=id=>page.locator('form[data-form="'+id+'"]');
     const fill=async(id,name,value)=>form(id).locator('[name="'+name+'"]').fill(value);
@@ -106,8 +109,7 @@ async function main(){
     console.log("Browser workflow passed: admin authentication, category, product, publication, basket, registration, checkout, unpaid order, persistence and role boundary.");
   } finally {
     if(browser)await browser.close();
-    server.kill();
-    await new Promise(resolve=>server.once("exit",resolve));
+    if(server.exitCode===null&&server.signalCode===null){const exited=new Promise(resolve=>server.once("exit",resolve));server.kill();await exited;}
     rmSync(dir,{recursive:true,force:true});
   }
 }

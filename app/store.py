@@ -86,6 +86,14 @@ CREATE TABLE IF NOT EXISTS products(
  published INTEGER NOT NULL CHECK(published IN (0,1)), description TEXT NOT NULL,
  specs TEXT NOT NULL, image_id INTEGER REFERENCES media(id),
  manual_id INTEGER REFERENCES media(id));
+CREATE TABLE IF NOT EXISTS product_images(
+ product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+ media_id INTEGER NOT NULL REFERENCES media(id), position INTEGER NOT NULL,
+ PRIMARY KEY(product_id,media_id));
+CREATE TABLE IF NOT EXISTS product_variants(
+ id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+ sku TEXT NOT NULL COLLATE NOCASE UNIQUE, label TEXT NOT NULL,
+ price INTEGER NOT NULL CHECK(price>=0), stock INTEGER NOT NULL CHECK(stock>=0));
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orders(
  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
@@ -237,6 +245,12 @@ class Store:
             products = self.rows(db,"SELECT * FROM products" + ("" if admin else " WHERE published=1") + " ORDER BY name")
             for p in products:
                 p["specs"] = json_load(p["specs"])
+                p["image_ids"] = [r["media_id"] for r in self.rows(db,"SELECT media_id FROM product_images WHERE product_id=? ORDER BY position",(p["id"],))]
+                if not p["image_ids"] and p["image_id"]:
+                    p["image_ids"]=[p["image_id"]]
+                p["variants"]=self.rows(db,"SELECT * FROM product_variants WHERE product_id=? ORDER BY id",(p["id"],))
+                p["available_stock"]=sum(v["stock"] for v in p["variants"]) if p["variants"] else p["stock"]
+                p["display_price"]=min(v["price"] for v in p["variants"]) if p["variants"] else p["price"]
             result = {"products":products,"categories":self.rows(db,"SELECT * FROM categories ORDER BY name")}
             for key in ("settings","homepage","navigation","support"):
                 result[key] = self.config(db,key)
@@ -293,10 +307,32 @@ class Store:
         require(isinstance(specs,dict) and len(specs)<=30,"Invalid specifications")
         specs = {text(k,80):text(v,500,False) for k,v in specs.items()}
         image, manual = data.get("image_id"),data.get("manual_id")
+        images=data.get("image_ids",[])
+        require(isinstance(images,list) and len(images)<=12,"Choose up to 12 product images")
+        images=[integer(i,1) for i in images]
+        if image is not None:
+            image=integer(image,1)
+            images=[image]+[i for i in images if i!=image]
+        require(len(images)<=12 and len(set(images))==len(images),"Duplicate or too many images")
+        image=images[0] if images else None
+        variants=data.get("variants",[])
+        require(isinstance(variants,list) and len(variants)<=100,"Invalid variants")
+        cleaned=[]
+        for v in variants:
+            require(isinstance(v,dict),"Invalid variant")
+            cleaned.append((text(v.get("sku"),80),text(v.get("label"),200),integer(v.get("price")),integer(v.get("stock"),0,1000000)))
+        codes=[sku.casefold()]+[v[0].casefold() for v in cleaned]
+        require(len(set(codes))==len(codes),"Product and variant SKUs must be unique")
         values=(sku,name,cat,price,old,stock,threshold,published,description,json_dump(specs),image,manual)
         try:
             with self.db() as db:
-                for mid, prefix in ((image,"image/"),(manual,"application/pdf")):
+                db.execute("BEGIN IMMEDIATE")
+                for code in codes:
+                    existing=self.row(db,"SELECT id FROM products WHERE sku=? COLLATE NOCASE",(code,))
+                    require(not existing or existing["id"]==pid,"SKU already in use",409)
+                    existing=self.row(db,"SELECT product_id FROM product_variants WHERE sku=? COLLATE NOCASE",(code,))
+                    require(not existing or existing["product_id"]==pid,"SKU already in use",409)
+                for mid, prefix in [(i,"image/") for i in images]+[(manual,"application/pdf")]:
                     if mid is not None:
                         mid=integer(mid,1)
                         media=self.row(db,"SELECT mime FROM media WHERE id=?",(mid,))
@@ -309,6 +345,16 @@ class Store:
                     require(db.execute("""UPDATE products SET sku=?,name=?,category_id=?,price=?,old_price=?,
                          stock=?,threshold=?,published=?,description=?,specs=?,image_id=?,manual_id=? WHERE id=?""",
                          values+(pid,)).rowcount,"Product not found",404)
+                db.execute("DELETE FROM product_images WHERE product_id=?",(pid,))
+                db.executemany("INSERT INTO product_images VALUES(?,?,?)",[(pid,i,n) for n,i in enumerate(images)])
+                existing=self.rows(db,"SELECT id,sku FROM product_variants WHERE product_id=?",(pid,))
+                remaining={v[0].casefold() for v in cleaned}
+                for v in existing:
+                    if v["sku"].casefold() not in remaining:
+                        db.execute("DELETE FROM product_variants WHERE id=?",(v["id"],))
+                for v in cleaned:
+                    db.execute("""INSERT INTO product_variants(product_id,sku,label,price,stock) VALUES(?,?,?,?,?)
+                        ON CONFLICT(sku) DO UPDATE SET label=excluded.label,price=excluded.price,stock=excluded.stock""",(pid,*v))
                 return {"id":pid}
         except sqlite3.IntegrityError:
             raise APIError(409,"Duplicate SKU or invalid category/media")
@@ -338,7 +384,8 @@ class Store:
     def media(self,mid,admin=False):
         with self.db() as db:
             if not admin:
-                referenced=self.row(db,"SELECT id FROM products WHERE published=1 AND (image_id=? OR manual_id=?)",(mid,mid))
+                referenced=self.row(db,"""SELECT p.id FROM products p WHERE p.published=1 AND
+                    (p.image_id=? OR p.manual_id=? OR EXISTS(SELECT 1 FROM product_images i WHERE i.product_id=p.id AND i.media_id=?))""",(mid,mid,mid))
                 require(referenced or self.config(db,"homepage").get("image")==mid,"File not found",404)
             result=self.row(db,"SELECT * FROM media WHERE id=?",(mid,))
             require(result,"File not found",404)
@@ -386,13 +433,21 @@ class Store:
         for line in cart:
             require(isinstance(line,dict),"Invalid basket item")
             pid, qty=integer(line.get("id"),1),integer(line.get("qty"),1,10000)
-            require(pid not in seen,"Duplicate basket item")
-            seen.add(pid)
+            vid=line.get("variant_id")
+            if vid is not None:
+                vid=integer(vid,1)
+            require((pid,vid) not in seen,"Duplicate basket item")
+            seen.add((pid,vid))
             p=self.row(db,"SELECT * FROM products WHERE id=? AND published=1",(pid,))
-            require(p and p["stock"]>=qty,"Product unavailable or insufficient stock",409)
-            amount=p["price"]*qty
-            items.append({"id":pid,"sku":p["sku"],"name":p["name"],"qty":qty,
-                          "price":p["price"],"total":amount})
+            require(p,"Product unavailable",409)
+            variants=self.rows(db,"SELECT * FROM product_variants WHERE product_id=?",(pid,))
+            v=next((x for x in variants if x["id"]==vid),None)
+            require((not variants and vid is None) or v,"Choose an available product variant",409)
+            item=v or p
+            require(item["stock"]>=qty,"Product unavailable or insufficient stock",409)
+            amount=item["price"]*qty
+            items.append({"id":pid,"variant_id":vid,"sku":item["sku"],"name":p["name"]+(" — "+v["label"] if v else ""),"qty":qty,
+                          "price":item["price"],"total":amount})
             subtotal+=amount
         settings=self.config(db,"settings")
         shipping=settings[method]

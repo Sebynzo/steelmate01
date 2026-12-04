@@ -120,6 +120,34 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(reopened.catalog()["products"][0]["stock"],3)
         self.assertEqual(reopened.catalog()["settings"]["standard"],499)
 
+    def test_variants_and_gallery(self):
+        admin=self.login("admin@example.test","test-admin-password")
+        cat=self.post("/api/admin/categories",{"name":"Options"},admin,201)["id"]
+        png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+W5ioAAAAASUVORK5CYII="
+        mid=self.post("/api/admin/media",{"name":"one.png","data":png},admin,201)["id"]
+        mid2=self.post("/api/admin/media",{"name":"two.png","data":png},admin,201)["id"]
+        p={"sku":"PARENT","name":"Variant item","category_id":cat,"price":1000,"stock":0,"published":0,
+           "image_id":mid,"image_ids":[mid2],"variants":[{"sku":"RED","label":"Red","price":1500,"stock":2},{"sku":"BLUE","label":"Blue","price":1700,"stock":4}]}
+        pid=self.post("/api/admin/products",p,admin,201)["id"]
+        from app.store import APIError
+        with self.assertRaises(APIError):
+            self.store.media(mid2)
+        p["published"]=1
+        self.request("PUT",f"/api/admin/products/{pid}",p,admin)
+        product=self.request("GET","/api/catalog")[0]["products"][0]
+        self.assertEqual(product["image_ids"],[mid,mid2])
+        self.assertEqual(product["available_stock"],6)
+        self.assertEqual(product["display_price"],1500)
+        self.assertEqual(self.store.media(mid2)["mime"],"image/png")
+        self.post("/api/quote",{"cart":[{"id":pid,"qty":1}]},status=409)
+        vid=product["variants"][0]["id"]
+        quote=self.post("/api/quote",{"cart":[{"id":pid,"variant_id":vid,"qty":2}]})
+        self.assertEqual(quote["subtotal"],3000)
+        self.assertEqual(quote["items"][0]["sku"],"RED")
+        self.post("/api/quote",{"cart":[{"id":pid,"variant_id":vid,"qty":3}]},status=409)
+        self.request("PUT",f"/api/admin/products/{pid}",p,admin)
+        self.assertEqual(self.request("GET","/api/catalog")[0]["products"][0]["variants"][0]["id"],vid)
+
     def test_static_assets(self):
         for path in ("/","/styles.css","/api.js","/views.js","/main.js"):
             conn=http.client.HTTPConnection("127.0.0.1",self.port,timeout=10)
