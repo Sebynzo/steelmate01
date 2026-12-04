@@ -28,7 +28,7 @@ The API suite exercises authentication, admin role isolation, category creation,
 
 - The existing Sites manifest is static-only. It cannot run the Python process or persistent database. A persistent server/volume, HTTPS, backups, production logging and monitoring, mail service, and actual catalogue/legal/support content are not configured here.
 - Payment integration is excluded. Unpaid orders never become paid, reserve stock, or trigger fulfilment.
-- Email verification and password-reset mail flows require a mail provider; they are not implemented. No real shipment tracking is possible before fulfilment.
+- Password recovery is implemented with expiring, single-use tokens and optional SMTP delivery. Configure STEELMATE_SMTP_HOST, STEELMATE_SMTP_PORT, STEELMATE_SMTP_FROM, optional STEELMATE_SMTP_USER and STEELMATE_SMTP_PASSWORD, and STEELMATE_PUBLIC_ORIGIN (HTTPS). Mail delivery and email verification are not configured; no real shipment tracking is possible before fulfilment.
 - The product editor supports one product image and one PDF manual; multiple-image galleries and variant-specific stock are not implemented. Navigation uses up/down controls rather than drag-and-drop. Support pages require administrator-supplied content.
 - The review shell and CSS are preserved, but functional view HTML has been reworked; pixel-level parity must be checked in a browser.
 - This is a staging implementation, not a production-ready acceptance claim. Do not expose the development HTTP server directly to the internet.

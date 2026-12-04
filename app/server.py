@@ -10,6 +10,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 from app.store import Store, APIError, require
+from app.mail import reset_mail_config, send_reset
 
 ROOT=Path(__file__).resolve().parent
 MAX_BODY=7100000
@@ -92,12 +93,26 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.respond(store.create_user(data),201)
                 result,new_token=store.login(data)
                 return self.respond(result,token=new_token)
+            if path=="/api/password/request" and method=="POST":
+                store.throttle("reset:"+self.client_address[0],5)
+                config=reset_mail_config()
+                result=store.request_reset(data.get("email"))
+                if result:
+                    try:
+                        send_reset(config,result)
+                    except Exception as error:
+                        self.log_error("Password reset mail failure: %s",type(error).__name__)
+                return self.respond({"ok":True})
+            if path=="/api/password/reset" and method=="POST":
+                store.throttle("reset-use:"+self.client_address[0],10)
+                store.reset_password(data)
+                return self.respond({"ok":True},clear=True)
             if path=="/api/logout" and method=="POST":
                 store.logout(token)
                 return self.respond({"ok":True},clear=True)
             media=re.fullmatch(r"/api/media/([0-9]+)",path)
             if media and method=="GET":
-                result=store.media(int(media[1]))
+                result=store.media(int(media[1]), bool(user and user["role"]=="admin"))
                 self.send_response(200)
                 self.send_header("Content-Type",result["mime"])
                 self.send_header("Content-Length",str(len(result["data"])))
@@ -113,6 +128,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if path=="/api/admin/categories" and method=="POST":
                     return self.respond(store.save_category(data),201)
                 match=re.fullmatch(r"/api/admin/categories/([0-9]+)",path)
+                if match and method=="PUT":
+                    return self.respond(store.save_category(data,int(match[1])))
                 if match and method=="DELETE":
                     store.delete_category(int(match[1]))
                     return self.respond({"ok":True})
@@ -129,6 +146,8 @@ class Handler(SimpleHTTPRequestHandler):
                 match=re.fullmatch(r"/api/admin/config/([a-z_]+)",path)
                 if match and method=="PUT":
                     return self.respond(store.save_config(match[1],data))
+                if path=="/api/admin/customers" and method=="GET":
+                    return self.respond(store.customers())
                 if path=="/api/admin/orders" and method=="GET":
                     return self.respond(store.orders(user,True))
                 match=re.fullmatch(r"/api/admin/orders/([0-9]+)/cancel",path)

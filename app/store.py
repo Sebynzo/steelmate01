@@ -94,6 +94,9 @@ CREATE TABLE IF NOT EXISTS orders(
  payment TEXT NOT NULL DEFAULT 'pending' CHECK(payment='pending'),
  fulfilment TEXT NOT NULL DEFAULT 'not_fulfilled'
  CHECK(fulfilment IN ('not_fulfilled','cancelled')));
+CREATE TABLE IF NOT EXISTS password_resets(
+ token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts(
  bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
 """
@@ -186,6 +189,37 @@ class Store:
             with self.db() as db:
                 db.execute("DELETE FROM sessions WHERE token=?",(hashlib.sha256(token.encode()).hexdigest(),))
 
+    def request_reset(self, address):
+        address=email(address)
+        with self.db() as db:
+            user=self.row(db,"SELECT id,email FROM users WHERE email=?",(address,))
+            if not user:
+                return None
+            now=int(time.time())
+            token=secrets.token_urlsafe(32)
+            db.execute("DELETE FROM password_resets WHERE expires<=? OR user_id=?",(now,user["id"]))
+            db.execute("INSERT INTO password_resets VALUES(?,?,?)",
+                       (hashlib.sha256(token.encode()).hexdigest(),user["id"],now+1800))
+            return {"email":user["email"],"token":token}
+
+    def reset_password(self,data):
+        token=text(data.get("token"),200)
+        hashed=password_hash(data.get("password"))
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=self.row(db,"SELECT user_id FROM password_resets WHERE token=? AND expires>?",
+                         (hashlib.sha256(token.encode()).hexdigest(),int(time.time())))
+            require(row,"Reset link is invalid or expired")
+            db.execute("UPDATE users SET password=? WHERE id=?",(hashed,row["user_id"]))
+            db.execute("DELETE FROM password_resets WHERE user_id=?",(row["user_id"],))
+            db.execute("DELETE FROM sessions WHERE user_id=?",(row["user_id"],))
+
+    def customers(self):
+        with self.db() as db:
+            return self.rows(db,"""SELECT u.id,u.name,u.email,count(o.id) AS orders
+                 FROM users u LEFT JOIN orders o ON o.user_id=u.id
+                 WHERE u.role='customer' GROUP BY u.id ORDER BY u.name""")
+
     def update_account(self, user, data):
         name = text(data.get("name"),120)
         address = data.get("address",{})
@@ -211,14 +245,24 @@ class Store:
                 result["media"] = self.rows(db,"SELECT id,name,mime,length(data) AS size FROM media ORDER BY id DESC")
             return result
 
-    def save_category(self, data):
+    def save_category(self, data, cid=None):
         name = text(data.get("name"),120)
         parent = data.get("parent_id")
         if parent is not None:
             parent = integer(parent,1)
         try:
             with self.db() as db:
-                cid = db.execute("INSERT INTO categories(name,parent_id) VALUES(?,?)",(name,parent)).lastrowid
+                db.execute("BEGIN IMMEDIATE")
+                if cid is None:
+                    cid = db.execute("INSERT INTO categories(name,parent_id) VALUES(?,?)",(name,parent)).lastrowid
+                else:
+                    require(self.row(db,"SELECT id FROM categories WHERE id=?",(cid,)),"Category not found",404)
+                    if parent is not None:
+                        descendants=self.rows(db,"""WITH RECURSIVE tree(id) AS (
+                           SELECT ? UNION SELECT c.id FROM categories c JOIN tree t ON c.parent_id=t.id)
+                           SELECT id FROM tree""",(cid,))
+                        require(parent not in {r["id"] for r in descendants},"Category cannot be its own ancestor")
+                    db.execute("UPDATE categories SET name=?,parent_id=? WHERE id=?",(name,parent,cid))
                 return {"id":cid,"name":name,"parent_id":parent}
         except sqlite3.IntegrityError:
             raise APIError(409,"Duplicate category or invalid parent")
@@ -226,8 +270,11 @@ class Store:
     def delete_category(self, cid):
         try:
             with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
                 require(db.execute("DELETE FROM categories WHERE id=?",(cid,)).rowcount,
                         "Category not found",404)
+                nav=[i for i in self.config(db,"navigation") if i!=cid]
+                db.execute("UPDATE config SET value=? WHERE key='navigation'",(json_dump(nav),))
         except sqlite3.IntegrityError:
             raise APIError(409,"Category is in use")
 
@@ -288,8 +335,11 @@ class Store:
             mid=db.execute("INSERT INTO media(name,mime,data) VALUES(?,?,?)",(name,mime,raw)).lastrowid
             return {"id":mid,"name":name,"mime":mime}
 
-    def media(self,mid):
+    def media(self,mid,admin=False):
         with self.db() as db:
+            if not admin:
+                referenced=self.row(db,"SELECT id FROM products WHERE published=1 AND (image_id=? OR manual_id=?)",(mid,mid))
+                require(referenced or self.config(db,"homepage").get("image")==mid,"File not found",404)
             result=self.row(db,"SELECT * FROM media WHERE id=?",(mid,))
             require(result,"File not found",404)
             return result

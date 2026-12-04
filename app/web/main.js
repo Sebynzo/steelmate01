@@ -44,13 +44,13 @@ el("screen").innerHTML=V[S.screen]();
 async function refresh(){S.catalog=await API.request("/catalog");if(S.user?.role==="admin"){S.admin=await API.request("/admin/catalog");}else S.admin=null;}
 async function quote(){S.quote=null;S.quoteError="";if(!S.cart.length)return;try{S.quote=await API.request("/quote","POST",{cart:S.cart,method:S.method});}catch(err){S.quoteError=err.message;}}
 async function go(id,options={},changeHash=true){
-if(!V[id]||id==="escape")return;
+if(!Object.hasOwn(V,id)||id==="escape")return;
 if(["account","orders","tracking","account-edit"].includes(id)&&!S.user){S.afterLogin=id;id="auth";}
 if(id==="listing"){S.category=options.category?Number(options.category):null;S.sale=options.sale==="1";S.query="";S.inStock=false;S.maxPrice=null;}
 if(id==="product"){S.selected=options.id?Number(options.id):S.selected||S.catalog.products[0]?.id;}
 if(id==="cms-product-edit"){S.editId=options.new?null:options.id?Number(options.id):S.editId;}
 if(id==="tracking")S.orderId=options.id?Number(options.id):S.orderId;
-if(id.startsWith("cms-")&&S.user?.role==="admin"){S.admin=await API.request("/admin/catalog");if(["cms-dashboard","cms-orders"].includes(id))S.adminOrders=await API.request("/admin/orders");if(id==="cms-navigation")S.navDraft=null;}
+if(id.startsWith("cms-")&&S.user?.role==="admin"){S.admin=await API.request("/admin/catalog");if(["cms-dashboard","cms-orders"].includes(id))S.adminOrders=await API.request("/admin/orders");if(id==="cms-navigation")S.navDraft=null;if(id==="cms-customers")S.customers=await API.request("/admin/customers");}
 if(["account","orders","tracking"].includes(id)&&S.user)S.orders=await API.request("/orders");
 if(["cart","checkout","payment"].includes(id))await quote();
 S.screen=id;
@@ -79,12 +79,14 @@ if(act==="add"){cartAdd(id,1);return;}
 if(act==="quantity"||act==="remove"){const line=S.cart.find(x=>x.id===id);if(!line)return;if(act==="remove"||line.qty+Number(b.dataset.delta)<=0){S.cart=S.cart.filter(x=>x.id!==id);}else{const qty=line.qty+Number(b.dataset.delta),p=S.catalog.products.find(x=>x.id===id);if(!p||qty>p.stock)throw Error("Insufficient stock");line.qty=qty;}saveCart();await quote();render();return;}
 if(act==="support"){S.supportPage=b.dataset.page;await go("support");return;}
 if(act==="account-edit"){await go("account-edit");return;}
+if(act==="forgot"){await go("forgot");return;}
+if(act==="edit-category"||act==="clear-category"){S.categoryEdit=act==="edit-category"?id:null;render();return;}
 if(act==="logout"){await API.request("/logout","POST");S.user=null;S.admin=null;S.orders=[];S.adminOrders=[];S.delivery={};S.afterLogin=null;await refresh();await go("home");toast("Signed out");return;}
 if(act==="order"){b.disabled=true;try{const order=await API.request("/orders","POST",{cart:S.cart,method:S.method,delivery:S.delivery});S.cart=[];S.delivery={};saveCart();await go("tracking",{id:order.id});toast("Unpaid order saved");}finally{b.disabled=false;}return;}
 if(act==="delete-category"||act==="delete-product"){if(!confirm("Delete this record?"))return;await adminSave((act==="delete-category"?"/categories/":"/products/")+id,{},"DELETE");return;}
 if(act==="cancel-order"){if(!confirm("Cancel this unpaid order?"))return;await API.request("/admin/orders/"+id+"/cancel","POST");await go("cms-orders");toast("Order cancelled");return;}
 if(act.startsWith("nav-")){S.navDraft=[...(S.navDraft||S.admin.navigation)];if(act==="nav-add"&&!S.navDraft.includes(id))S.navDraft.push(id);if(act==="nav-remove")S.navDraft.splice(index,1);if(act==="nav-move"){const next=index+Number(b.dataset.delta);if(next>=0&&next<S.navDraft.length)[S.navDraft[index],S.navDraft[next]]=[S.navDraft[next],S.navDraft[index]];}if(act==="nav-save"){await adminSave("/config/navigation",{categories:S.navDraft},"PUT");S.navDraft=null;}render();return;}
-if(act==="export"){const rows=[["Order","Created","Payment","Fulfilment","Total pence"],...S.adminOrders.map(o=>[o.id,o.created,o.payment,o.fulfilment,o.total])];const url=URL.createObjectURL(new Blob([rows.map(r=>r.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(",")).join("\r\n")],{type:"text/csv"}));const a=document.createElement("a");a.href=url;a.download="steelmate-orders.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+if(act==="export"){const rows=[["Order","Created","Payment","Fulfilment","Total pence"],...S.adminOrders.filter(o=>(!S.orderFilter||o.fulfilment===S.orderFilter)&&(!S.orderQuery||[o.id,o.delivery.email,o.delivery.name].join(" ").toLowerCase().includes(S.orderQuery.toLowerCase()))).map(o=>[o.id,o.created,o.payment,o.fulfilment,o.total])];const url=URL.createObjectURL(new Blob([rows.map(r=>r.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(",")).join("\r\n")],{type:"text/csv"}));const a=document.createElement("a");a.href=url;a.download="steelmate-orders.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 });
 });
 document.addEventListener("submit",event=>{
@@ -100,7 +102,10 @@ S.user=await API.request("/login","POST",{email:d.email,password:d.password});aw
 }
 if(kind==="account"){S.user=await API.request("/account","PUT",{name:d.name,address:{phone:d.phone,address:d.address,city:d.city,postcode:d.postcode}});render();toast("Account saved");return;}
 if(kind==="checkout"){S.delivery={name:d.name,phone:d.phone,address:d.address,city:d.city,postcode:d.postcode};S.method=d.method;await quote();if(!S.quote)throw Error(S.quoteError||"Basket is empty");await go("payment");return;}
-if(kind==="category"){await adminSave("/categories",{name:d.name,parent_id:nullable(d.parent_id)});return;}
+if(kind==="category"){const cid=S.categoryEdit;await API.request("/admin/categories"+(cid?"/"+cid:""),cid?"PUT":"POST",{name:d.name,parent_id:nullable(d.parent_id)});S.categoryEdit=null;await refresh();render();toast("Category saved");return;}
+if(kind==="order-filter"){S.orderFilter=d.status;S.orderQuery=d.query;render();return;}
+if(kind==="forgot"){await API.request("/password/request","POST",{email:d.email});toast("If the account exists and delivery succeeds, a reset link will be sent.");return;}
+if(kind==="reset"){await API.request("/password/reset","POST",{token:S.resetToken,password:d.password});S.resetToken=null;S.user=null;await refresh();await go("auth");toast("Password reset. Sign in with your new password.");return;}
 if(kind==="cms-search"){S.cmsQuery=d.query;render();return;}
 if(kind==="product"){const specs={};for(const line of d.specs.split("\n")){if(!line.trim())continue;const i=line.indexOf(":");if(i<1)throw Error("Enter specifications as Key: Value");specs[line.slice(0,i).trim()]=line.slice(i+1).trim();}const payload={name:d.name,sku:d.sku,category_id:num(d.category_id),price:pence(d.price),old_price:d.old_price===""?null:pence(d.old_price),stock:num(d.stock),threshold:num(d.threshold),published:num(d.published),description:d.description,specs,image_id:nullable(d.image_id),manual_id:nullable(d.manual_id)};const result=await API.request("/admin/products"+(S.editId?"/"+S.editId:""),S.editId?"PUT":"POST",payload);S.editId=result.id;await refresh();render();toast("Product saved");return;}
 if(kind==="media"){const payload=await API.file(data.get("file"));await adminSave("/media",payload);return;}
@@ -116,5 +121,5 @@ if(!preview)return;
 if(target.name==="image"){preview.replaceChildren();if(target.value){const img=document.createElement("img");img.className="functional-image";img.src="/api/media/"+Number(target.value);img.alt="Homepage campaign";preview.append(img);}else preview.textContent="Homepage image / Ad";}else preview.textContent=target.value;
 });
 window.addEventListener("popstate",()=>run(()=>go(location.hash.slice(1)||"home",{},false)));
-run(async()=>{S.user=(await API.request("/session")).user;await refresh();await go(location.hash.slice(1)||"home",{},false);});
+run(async()=>{S.user=(await API.request("/session")).user;await refresh();let initial=location.hash.slice(1)||"home";if(initial.startsWith("reset?")){S.resetToken=new URLSearchParams(initial.slice(6)).get("token");initial="reset";history.replaceState(null,"","#reset");}await go(initial,{},false);});
 })();

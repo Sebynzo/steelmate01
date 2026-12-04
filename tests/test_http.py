@@ -58,6 +58,8 @@ class EndToEnd(unittest.TestCase):
         parent=self.post("/api/admin/categories",{"name":"Automotive"},admin,201)["id"]
         cat=self.post("/api/admin/categories",{"name":"Cameras","parent_id":parent},admin,201)["id"]
         self.post("/api/admin/categories",{"name":"Cameras"},admin,409)
+        self.request("PUT",f"/api/admin/categories/{parent}",{"name":"Automotive","parent_id":cat},admin,400)
+        self.request("PUT",f"/api/admin/categories/{cat}",{"name":"Cameras","parent_id":parent},admin)
         pdf=base64.b64encode(b"%PDF-1.4\n%%EOF").decode()
         manual=self.post("/api/admin/media",{"name":"manual.pdf","data":pdf},admin,201)["id"]
         self.post("/api/admin/media",{"name":"script.svg","data":base64.b64encode(b"<svg/>").decode()},admin,400)
@@ -107,6 +109,12 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.request("GET","/api/orders",cookie=customer)[0][0]["fulfilment"],"cancelled")
         self.post("/api/logout",cookie=customer)
         self.request("GET","/api/orders",cookie=customer,status=401)
+        self.assertEqual(len(self.request("GET","/api/admin/customers",cookie=admin)[0]),2)
+        reset=self.store.request_reset(account["email"])
+        self.post("/api/password/reset",{"token":reset["token"],"password":"new-test-customer-password"})
+        self.post("/api/password/reset",{"token":reset["token"],"password":"other-test-password"},status=400)
+        self.request("POST","/api/login",{"email":account["email"],"password":account["password"]},status=401)
+        self.login(account["email"],"new-test-customer-password")
         reopened=Store(self.path)
         self.assertEqual(reopened.catalog()["products"][0]["sku"],"TEST-001")
         self.assertEqual(reopened.catalog()["products"][0]["stock"],3)
