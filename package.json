@@ -1,0 +1,13 @@
+{
+  "name": "steelmate-staging",
+  "private": true,
+  "version": "0.2.0-staging.1",
+  "scripts": {
+    "test:views": "node --check app/web/api.js && node --check app/web/main.js && node --check app/web/views.js && node tests/views.test.cjs",
+    "test:browser": "node tests/browser.test.cjs && node tests/staging-browser.test.cjs",
+    "build:staging": "python scripts/build_staging.py"
+  },
+  "devDependencies": {
+    "playwright": "1.56.1"
+  }
+}

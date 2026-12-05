@@ -1,18 +1,36 @@
-# Steelmate storefront and CMS
+# Steelmate functional staging shop and CMS
 
-This repository contains two separate builds:
+The application is **app/**: a Python server with a persistent SQLite catalogue,
+accounts, cart/checkout, CMS CRUD, media, recovery and sandbox payments. The original
+**dist/index.html** is an archived design reference, not the application or deployment
+output. The static hosting manifest has been removed to prevent publishing that review
+as a working shop.
 
-- **Functional application:** `app/` — server-backed storefront and CMS with persistent SQLite data. Run instructions, scope and limitations: [FUNCTIONAL_BUILD.md](FUNCTIONAL_BUILD.md).
-- **Approved design review:** `dist/index.html` — unchanged static prototype with 20 numbered screens. The existing Sites hosting manifest still serves this static review, not the server-backed application.
+Setup: [STAGING.md](STAGING.md). Gateway contract: [PAYMENT_API.md](PAYMENT_API.md).
+Environment template: [.env.example](.env.example).
 
-The functional application source passed the API, JavaScript view and headless browser checks in [GitHub Actions run 47264855316](https://github.com/masautocare/steelmate/actions/runs/47264855316). Payment integration is excluded. The functional application is not deployed to a public server.
+```sh
+python scripts/build_staging.py
+```
 
-## Original approved review documentation
+Output: **build/staging/**, containing the complete server and web assets. Requires
+Python 3.10+; install requirements.txt (credential encryption); no frontend compilation. It needs server hosting,
+not a static directory deployment.
 
-Approved interactive design review with 20 numbered screens. Static HTML, CSS and JavaScript are in `dist/index.html`; no dependency installation or compilation is required. Serve `dist/` using a static web server.
+Quick local test:
 
-The static review contains the prototype, not a finished commerce backend. Payment is intentionally absent. Authentication, durable catalogue/content writes and real uploads are not implemented. See `VERIFICATION.md` for checked behavior and outstanding functionality.
+```sh
+python -m pip install -r requirements.txt
+python -m app.server --seed-demo
+python -m app.server --create-admin admin@example.com
+python -m app.server
+```
 
-CMS is desktop only. Dashboard 13 and Orders 18 are grouped under E-commerce features. CMS screens remain 14, 15, 16, 17, 19 and 20. Product categories on screen 15 have category name and parent category; category description and image insertion were removed as approved.
+Shop: http://localhost:8000/ — admin sign-in: http://localhost:8000/#cms-dashboard.
+Create the admin password at the prompt (12+ characters). Fixtures never erase existing
+company records. No shared passwords are seeded.
 
-The hosted review uses the existing Sites identity in `.openai/hosting.json`. This manifest contains no secrets.
+Enable the Local sandbox simulator under **Payment API integration** to test success,
+failure and cancellation. Secrets are write-only/masked in admin, using environment values or encrypted storage. No real
+funds, stock reservation or fulfilment are triggered. Live mode is unavailable and
+rejected by backend. Production acceptance awaits company testing and cutover approval.

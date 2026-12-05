@@ -1,6 +1,6 @@
 const {chromium}=require("playwright");
 const {spawn,spawnSync}=require("node:child_process");
-const {mkdtempSync,rmSync}=require("node:fs");
+const {mkdtempSync,rmSync,mkdirSync}=require("node:fs");
 const {tmpdir}=require("node:os");
 const path=require("node:path");
 const assert=require("node:assert/strict");
@@ -26,8 +26,9 @@ async function main(){
       await new Promise(resolve=>setTimeout(resolve,100));
     }
     assert.ok(ready,"Server failed to start");
-    browser=await chromium.launch({headless:true});
+    browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH}:{})});
     const page=await browser.newPage({viewport:{width:1440,height:1000}});
+    page.setDefaultTimeout(10000);
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     await page.goto(base);
@@ -98,15 +99,55 @@ async function main(){
     await text(page.locator(".payment-placeholder"),"Payment integration pending");
     assert.equal(await page.locator(".payment-placeholder button").isDisabled(),true);
     await page.locator('[data-action="order"]').click();
-    await text(page.locator(".panel"),"Payment pending. No shipment is scheduled.");
+    await text(page.locator(".panel"),"unpaid. Staging order: no real charge or shipment.");
     await nav("orders").click();
-    await text(page.locator(".order-table"),"pending");
+    await text(page.locator(".order-table"),"unpaid");
     await page.reload();
-    await text(page.locator(".order-table"),"pending");
+    await text(page.locator(".order-table"),"unpaid");
     await nav("cms-products").click();
     await text(page.locator("#screen"),"Administrator sign-in required");
+    // Enable the sandbox through the actual admin settings UI.
+    await nav("account").click();
+    await page.locator('.account-menu [data-action="logout"]').click();
+    await nav("auth").click();
+    await fill("login","email","admin@example.test");
+    await fill("login","password","browser-test-password");
+    await submit("login");
+    await page.locator('.cms-stats').waitFor();
+    await page.locator('.cms-side [data-route="cms-payments"]').click();
+    await form("payments").locator('[name="enabled"]').check();
+    await submit("payments");
+    await text(page.locator("#toast"),"Sandbox settings saved");
+    assert.equal(await form("payments").locator('[name="secret_key"]').isDisabled(),false);
+    assert.notEqual(await form("payments").locator('option[value="live"]').getAttribute("disabled"),null);
+    await page.locator('[data-action="payment-test"]').click();
+    await text(page.locator("#toast"),"Local sandbox ready. No network or charges.");
+    await page.locator('.cms-side [data-action="logout"]').click();
+    await nav("auth").click();
+    await fill("login","email","customer@example.test");
+    await fill("login","password","browser-customer-password");
+    await submit("login");
+    await page.locator('.welcome-card').waitFor();
+    await nav("orders").click();
+    await page.locator('[data-action="payment-retry"]').click();
+    await page.locator('[data-action="payment-start"]').click();
+    await text(page.locator('[data-testid="payment-status"]'),"pending");
+    await page.locator('[data-action="payment-simulate"][data-status="succeeded"]').click();
+    await text(page.locator('[data-testid="payment-status"]'),"succeeded");
+    await page.reload();
+    await text(page.locator('[data-testid="payment-status"]'),"succeeded");
+    await page.locator('#screen [data-route="orders"]').click();
+    await text(page.locator('.order-table'),"test_paid");
+    // A browser callback cannot forge a successful payment.
+    await page.goto(base+'/#payment-return?session=00000000000000000000000000000000');
+    await text(page.locator('#toast'),"Payment session not found");
     assert.deepEqual(errors,[]);
-    console.log("Browser workflow passed: admin authentication, category, product, publication, basket, registration, checkout, unpaid order, persistence and role boundary.");
+    console.log("Browser workflow passed: admin CRUD/publication, basket, registration, checkout, unpaid order, sandbox configuration, connection, payment success, reload persistence and role boundaries.");
+  } catch(error) {
+    mkdirSync("test-results",{recursive:true});
+    const page=browser?.contexts()[0]?.pages()[0];
+    if(page)await page.screenshot({path:"test-results/browser-failure.png",fullPage:true}).catch(()=>{});
+    throw error;
   } finally {
     if(browser)await browser.close();
     if(server.exitCode===null&&server.signalCode===null){const exited=new Promise(resolve=>server.once("exit",resolve));server.kill();await exited;}

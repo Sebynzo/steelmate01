@@ -19,6 +19,14 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,directory=str(ROOT/"web"),**kwargs)
 
+    def log_request(self, code="-", size="-"):
+        # Never include reset tokens, webhook bodies, or request query strings in logs.
+        self.log_message("%s %s %s",self.command,urlsplit(self.path).path,code)
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+
     def end_headers(self):
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Referrer-Policy","same-origin")
@@ -77,6 +85,13 @@ class Handler(SimpleHTTPRequestHandler):
         path=urlsplit(self.path).path
         store=self.server.store
         try:
+            if path=="/api/payments/webhook" and method=="POST":
+                try:
+                    length=int(self.headers.get("Content-Length","0"))
+                except ValueError:
+                    raise APIError(400,"Invalid content length")
+                require(0<length<=65536,"Invalid webhook size",413)
+                return self.respond(store.payments.webhook(self.rfile.read(length),self.headers.get("X-Payment-Signature","")))
             data=self.body() if method!="GET" else {}
             token=self.token()
             user=store.user(token)
@@ -84,6 +99,25 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.respond({"user":user})
             if path=="/api/catalog" and method=="GET":
                 return self.respond(store.catalog())
+            if path=="/api/payments/config" and method=="GET":
+                return self.respond(store.payments.available())
+            if path=="/api/payments/sessions" and method=="POST":
+                require(user,"Sign in required",401)
+                store.throttle("payment:"+str(user["id"]),60,60)
+                return self.respond(store.payments.create(user,data,self.headers.get("Idempotency-Key")),201)
+            payment=re.fullmatch(r"/api/payments/sessions/([a-f0-9]{32})(/simulate|/retry)?",path)
+            if payment:
+                require(user,"Sign in required",401)
+                store.throttle("payment:"+str(user["id"]),60,60)
+                if method=="GET" and not payment[2]:
+                    return self.respond(store.payments.poll(payment[1],user))
+                if method=="POST" and payment[2]:
+                    if payment[2]=="/retry":
+                        with store.db() as db:
+                            row=store.payments.owned(db,payment[1],user)
+                        require(row["user_id"]==user["id"],"Session owner required",403)
+                        return self.respond(store.payments.create(user,{"order_id":row["order_id"]},row["idem_key"]))
+                    return self.respond(store.payments.simulate(payment[1],user,data.get("status")))
             if path=="/api/quote" and method=="POST":
                 return self.respond(store.quote_public(data))
             if path in ("/api/register","/api/login") and method=="POST":
@@ -123,6 +157,15 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             if path.startswith("/api/admin/"):
                 require(user and user["role"]=="admin","Administrator required",403)
+                if path=="/api/admin/payments":
+                    if method=="GET": return self.respond(store.payments.settings())
+                    if method=="PUT": return self.respond(store.payments.save_settings(data))
+                if path=="/api/admin/payments/test" and method=="POST":
+                    store.throttle("payment-test:"+str(user["id"]),10,60)
+                    return self.respond(store.payments.adapter().test())
+                media_edit=re.fullmatch(r"/api/admin/media/([0-9]+)",path)
+                if media_edit and method in ("PUT","DELETE"):
+                    return self.respond(store.edit_media(int(media_edit[1]),data if method=="PUT" else None))
                 if path=="/api/admin/catalog" and method=="GET":
                     return self.respond(store.catalog(True))
                 if path=="/api/admin/categories" and method=="POST":
@@ -176,10 +219,15 @@ def main():
     parser.add_argument("--db",default=os.environ.get("STEELMATE_DB","data/steelmate.sqlite3"))
     parser.add_argument("--host",default="127.0.0.1")
     parser.add_argument("--port",type=int,default=8000)
-    parser.add_argument("--secure-cookie",action="store_true")
+    parser.add_argument("--secure-cookie",action="store_true",default=os.environ.get("STEELMATE_SECURE_COOKIE")=="1")
     parser.add_argument("--create-admin",metavar="EMAIL")
+    parser.add_argument("--seed-demo",action="store_true",help="Seed sample catalogue, preserving existing content")
     args=parser.parse_args()
     store=Store(args.db)
+    if args.seed_demo:
+        from app.seed import seed_demo
+        print(seed_demo(store))
+        return
     if args.create_admin:
         store.create_user({"name":"Administrator","email":args.create_admin,
                            "password":getpass.getpass("Administrator password: ")},"admin")

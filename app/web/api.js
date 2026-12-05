@@ -1,7 +1,7 @@
 "use strict";
 window.SteelmateAPI = {
- async request(path, method = "GET", data = {}) {
-   const options = {method, credentials:"same-origin", headers:{"Accept":"application/json"}};
+ async request(path, method = "GET", data = {}, extraHeaders = {}) {
+   const options = {method, credentials:"same-origin", headers:{"Accept":"application/json",...extraHeaders}};
    if(method !== "GET"){ options.headers["Content-Type"]="application/json";options.headers["X-Steelmate"]="1";options.body=JSON.stringify(data); }
    const response=await fetch("/api"+path,options);
    const result=await response.json();

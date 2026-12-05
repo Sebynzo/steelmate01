@@ -120,6 +120,8 @@ class Store:
                 db.execute("INSERT OR IGNORE INTO config VALUES(?,?)", (key, json_dump(value)))
             db.execute("INSERT OR IGNORE INTO config VALUES('homepage_draft',?)",
                        (json_dump(DEFAULTS["homepage"]),))
+        from app.payments import Payments
+        self.payments = Payments(self)
 
     @contextlib.contextmanager
     def db(self):
@@ -464,14 +466,27 @@ class Store:
         delivery["email"]=user["email"]
         method=data.get("method","standard")
         delivery["method"]=method
+        key = data.get("idempotency_key")
+        if key is not None:
+            require(isinstance(key,str) and re.fullmatch(r"[A-Za-z0-9_-]{16,120}",key),"Invalid order idempotency key")
+        digest=hashlib.sha256(json.dumps({"cart":data.get("cart"),"delivery":delivery},sort_keys=True,separators=(",",":")).encode()).hexdigest()
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            if key:
+                prior=self.row(db,"SELECT * FROM order_requests WHERE user_id=? AND idem_key=?",(user["id"],key))
+                if prior:
+                    require(prior["digest"]==digest,"Idempotency key reused with different order details",409)
+                    order=self.row(db,"SELECT * FROM orders WHERE id=?",(prior["order_id"],))
+                    order["items"],order["delivery"]=json_load(order["items"]),json_load(order["delivery"])
+                    return order
             quote=self.quote(db,data.get("cart"),method)
             oid=db.execute("""INSERT INTO orders(user_id,items,delivery,subtotal,shipping,total)
                               VALUES(?,?,?,?,?,?)""",
                            (user["id"],json_dump(quote["items"]),json_dump(delivery),
                             quote["subtotal"],quote["shipping"],quote["total"])).lastrowid
-            return {"id":oid,**quote,"payment":"pending","fulfilment":"not_fulfilled"}
+            if key:
+                db.execute("INSERT INTO order_requests VALUES(?,?,?,?)",(user["id"],key,digest,oid))
+            return {"id":oid,**quote,"payment":"pending","payment_state":"unpaid","fulfilment":"not_fulfilled"}
 
     def orders(self,user,admin=False):
         with self.db() as db:
@@ -479,9 +494,29 @@ class Store:
                              () if admin else (user["id"],))
             for row in result:
                 row["items"],row["delivery"]=json_load(row["items"]),json_load(row["delivery"])
+                session=self.row(db,"SELECT id FROM payment_sessions WHERE order_id=? ORDER BY created DESC,rowid DESC LIMIT 1",(row["id"],))
+                row["payment_session_id"]=session["id"] if session else None
             return result
 
     def cancel_order(self,oid):
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
             require(db.execute("UPDATE orders SET fulfilment='cancelled' WHERE id=? AND fulfilment='not_fulfilled'",
                                (oid,)).rowcount,"Order not found or already cancelled",404)
+
+            db.execute("UPDATE payment_sessions SET status='cancelled',updated=? WHERE order_id=? AND status IN ('creating','pending')",(int(time.time()),oid))
+            db.execute("UPDATE orders SET payment_state=CASE WHEN payment_state='test_pending' THEN 'test_cancelled' ELSE payment_state END WHERE id=?",(oid,))
+
+    def edit_media(self,mid,data=None):
+        with self.db() as db:
+            require(self.row(db,"SELECT id FROM media WHERE id=?",(mid,)),"Media not found",404)
+            if data is not None:
+                db.execute("UPDATE media SET name=? WHERE id=?",(text(data.get("name"),200),mid))
+                return {"ok":True}
+            for key in ("homepage","homepage_draft"):
+                require(self.config(db,key).get("image")!=mid,"Remove this media from homepage content first",409)
+            try:
+                db.execute("DELETE FROM media WHERE id=?",(mid,))
+            except sqlite3.IntegrityError:
+                raise APIError(409,"Media is referenced by a product; remove the reference first")
+            return {"ok":True}

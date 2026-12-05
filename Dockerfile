@@ -1,6 +1,8 @@
 FROM python:3.12-slim
 WORKDIR /opt/steelmate
 RUN groupadd --system steelmate && useradd --system --gid steelmate steelmate && mkdir /data && chown steelmate:steelmate /data
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ app/
 USER steelmate
 ENV PYTHONUNBUFFERED=1 STEELMATE_DB=/data/steelmate.sqlite3
